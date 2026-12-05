@@ -247,3 +247,12 @@ hl.config({
     no_hardware_cursors = 1,
   },
 })
+
+-- Omarchy 4.6 puts a titlebar on every floating window (omarchy-hyprland-
+-- titlebars, the hyprbars plugin). The HUD frame already carries the program's
+-- name, so a bar inside it is a second header: keep it off. Omarchy loads the
+-- plugin after this file, so the first config pass skips this; the plugin
+-- reloads the config once it is in, and that pass adds the rule.
+if hl.plugin and hl.plugin.hyprbars then
+  hl.window_rule({ match = { class = ".*" }, ["hyprbars:no_bar"] = true })
+end

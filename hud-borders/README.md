@@ -45,6 +45,10 @@ instead of leaving you with a silent "reloaded" and an unloaded plugin.
 Requires cairo, Pango (`pangocairo`, `pangoft2`), fontconfig and a C++23
 compiler.
 
+The source targets **Hyprland 0.57's plugin API** (built and run on 0.57.2).
+0.57 changed how decorations draw: every draw call now takes a render context.
+For Hyprland 0.56, build the last version written for it, commit `cdc640e`.
+
 ## Install / load
 
 Loaded at session start from `~/.config/hypr/autostart.lua`:
@@ -134,7 +138,9 @@ hl.config({
   ABI hash includes the versions of aquamarine/hyprutils/hyprgraphics/
   hyprcursor/hyprlang, so any of them moving can stop the plugin from
   loading even when Hyprland itself is unchanged. Run `./rebuild.sh` after
-  every update that touches any of those packages.
+  every update that touches any of those packages. A new Hyprland minor
+  version can also change the plugin API itself, as 0.57 did; then the
+  source needs porting before it builds again.
 - **Fonts are read when the plugin loads and on every `hyprctl reload`.**
   Hyprland itself reads fontconfig only at startup, so the name plate keeps its
   own font list; after installing a font for `title_font`, run `hyprctl reload`.

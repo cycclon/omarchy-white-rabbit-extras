@@ -106,7 +106,7 @@ by measurement, not documentation.
 
 ## Requirements
 
-**Tested on:** Omarchy 4.0.2, Hyprland 0.56.2, Quickshell 0.3.1, Qt 6.11.2 —
+**Tested on:** Omarchy 4.6.0, Hyprland 0.57.2, Quickshell 0.3.2, Qt 6.12.1 —
 one machine, one GPU. Nothing here is intentionally version-pinned, but only
 this combination has actually been run.
 
@@ -125,7 +125,8 @@ this combination has actually been run.
   `fontconfig`, `libinput`, `libudev`, `wayland-server`, `xkbcommon`
   development headers, and Hyprland's own headers (`hyprland.pc` — Arch's
   `hyprland` package ships them; elsewhere, `hyprpm update` if your Hyprland
-  still has it).
+  still has it). The source needs Hyprland 0.57 or newer; for 0.56, build
+  commit `cdc640e`.
 - **`gum`** — used for install-script prompts if present; the script falls
   back to plain `read -p` without it.
 

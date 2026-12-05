@@ -4,7 +4,8 @@
 
 #include <any>
 #include <hyprland/src/Compositor.hpp>
-#include <hyprland/src/desktop/view/Window.hpp>
+#include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
 #include <hyprland/src/config/ConfigManager.hpp>
 #include <hyprland/src/render/Renderer.hpp>
@@ -19,10 +20,10 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() {
 }
 
 static void onNewWindow(PHLWINDOW window) {
-    if (std::ranges::any_of(window->m_windowDecorations, [](const auto& d) { return d->getDisplayName() == "HUD Frame"; }))
+    if (std::ranges::any_of(window->presentation().decorations(), [](const auto& d) { return d->getDisplayName() == "HUD Frame"; }))
         return;
 
-    HyprlandAPI::addWindowDecoration(PHANDLE, window, makeUnique<CHudFrame>(window));
+    HyprlandAPI::addWindowDecoration(PHANDLE, window, makeShared<CHudFrame>(window));
 }
 
 template <typename T, typename... Args>
@@ -114,10 +115,10 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     });
 
     for (auto& w : Desktop::windowState()->windows()) {
-        if (w->isHidden() || !w->m_isMapped)
+        if (w->isHidden() || !validMapped(w))
             continue;
 
-        HyprlandAPI::addWindowDecoration(PHANDLE, w, makeUnique<CHudFrame>(w));
+        HyprlandAPI::addWindowDecoration(PHANDLE, w, makeShared<CHudFrame>(w));
     }
 
     HyprlandAPI::addNotification(PHANDLE, "[hud-borders] Initialized successfully!", CHyprColor{0.2, 1.0, 0.2, 1.0}, 4000);
@@ -128,6 +129,6 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 APICALL EXPORT void PLUGIN_EXIT() {
     g_pWindowOpenListener.reset();
     g_pConfigReloadListener.reset();
-    g_pHyprRenderer->m_renderPass.removeAllOfType("CHudPassElement");
+    g_pHyprRenderer->context().m_pass.removeAllOfType("CHudPassElement");
     releaseHudFonts();
 }

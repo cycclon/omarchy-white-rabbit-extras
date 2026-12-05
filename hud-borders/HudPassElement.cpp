@@ -7,15 +7,15 @@ CHudPassElement::CHudPassElement(const CHudPassElement::SHudData& data_) : data(
     ;
 }
 
-std::vector<UP<IPassElement>> CHudPassElement::draw() {
-    data.deco->drawPass(g_pHyprRenderer->m_renderData.pMonitor.lock(), data.a);
+std::vector<UP<IPassElement>> CHudPassElement::draw(Render::CRenderContext& ctx) {
+    data.deco->drawPass(ctx, ctx.m_data.pMonitor.lock(), data.a);
     return {};
 }
 
-bool CHudPassElement::needsLiveBlur() {
+bool CHudPassElement::needsLiveBlur(Render::CRenderContext& ctx) {
     return false;
 }
 
-bool CHudPassElement::needsPrecomputeBlur() {
+bool CHudPassElement::needsPrecomputeBlur(Render::CRenderContext& ctx) {
     return false;
 }

@@ -14,7 +14,7 @@ class CHudFrame : public IHyprWindowDecoration {
 
     virtual SDecorationPositioningInfo getPositioningInfo();
     virtual void                       onPositioningReply(const SDecorationPositioningReply& reply);
-    virtual void                       draw(PHLMONITOR, float const& a);
+    virtual void                       draw(Render::CRenderContext& ctx, PHLMONITOR, float const& a, const Render::SWindowRenderPresentation& presentation);
     virtual eDecorationType            getDecorationType();
     virtual void                       updateWindow(PHLWINDOW);
     virtual void                       damageEntire();
@@ -23,7 +23,7 @@ class CHudFrame : public IHyprWindowDecoration {
     virtual std::string                getDisplayName();
 
   private:
-    void                 drawPass(PHLMONITOR, float const& a);
+    void                 drawPass(Render::CRenderContext& ctx, PHLMONITOR, float const& a);
     void                 rebuildTexture(const SFrameParams& p);
 
     SBoxExtents          m_seExtents;

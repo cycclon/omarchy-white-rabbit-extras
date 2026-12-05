@@ -12,11 +12,11 @@
 #include <libdrm/drm_fourcc.h>
 
 #include <hyprland/src/Compositor.hpp>
-#include <hyprland/src/desktop/view/Window.hpp>
+#include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/render/OpenGL.hpp>
-#include <hyprland/src/render/gl/GLTexture.hpp>
 #include <hyprutils/memory/Casts.hpp>
 
 using namespace Hyprutils::Memory;
@@ -168,7 +168,7 @@ static std::string programName(const PHLWINDOW& w) {
     static SDesktopIndex                                index;
     static std::unordered_map<std::string, std::string> cache;
 
-    const std::string cls = !w->m_class.empty() ? w->m_class : w->m_initialClass;
+    const std::string cls = !w->metadata().appID().empty() ? w->metadata().appID() : w->metadata().initialAppID();
 
     std::string name;
     if (auto it = cache.find(cls); it != cache.end())
@@ -185,7 +185,7 @@ static std::string programName(const PHLWINDOW& w) {
             name = name.substr(dot + 1);
     }
     if (name.empty())
-        name = w->m_title;
+        name = w->metadata().title();
     std::ranges::transform(name, name.begin(), [](unsigned char c) { return std::toupper(c); });
     return name;
 }
@@ -230,7 +230,7 @@ eDecorationType CHudFrame::getDecorationType() {
     return DECORATION_CUSTOM;
 }
 
-void CHudFrame::draw(PHLMONITOR pMonitor, const float& a) {
+void CHudFrame::draw(Render::CRenderContext& ctx, PHLMONITOR pMonitor, const float& a, const Render::SWindowRenderPresentation& presentation) {
     if (!validMapped(m_pWindow))
         return;
 
@@ -243,7 +243,7 @@ void CHudFrame::draw(PHLMONITOR pMonitor, const float& a) {
     data.deco = this;
     data.a    = a;
 
-    g_pHyprRenderer->m_renderPass.add(makeUnique<CHudPassElement>(data));
+    g_pHyprRenderer->addPassElement(ctx, makeUnique<CHudPassElement>(data));
 }
 
 void CHudFrame::rebuildTexture(const SFrameParams& p) {
@@ -258,7 +258,7 @@ void CHudFrame::rebuildTexture(const SFrameParams& p) {
 
     // Cairo's ARGB32 is premultiplied BGRA in memory on little-endian, which is
     // exactly DRM_FORMAT_ARGB8888.
-    m_tex = makeShared<CGLTexture>(DRM_FORMAT_ARGB8888, data, stride, Vector2D{(double)p.w, (double)p.h});
+    m_tex = g_pHyprRenderer->createTexture(DRM_FORMAT_ARGB8888, data, stride, Vector2D{(double)p.w, (double)p.h});
 
     cairo_surface_destroy(surf);
 
@@ -266,7 +266,7 @@ void CHudFrame::rebuildTexture(const SFrameParams& p) {
     m_hasParams  = true;
 }
 
-void CHudFrame::drawPass(PHLMONITOR pMonitor, const float& a) {
+void CHudFrame::drawPass(Render::CRenderContext& ctx, PHLMONITOR pMonitor, const float& a) {
     const auto PWINDOW = m_pWindow.lock();
     if (!PWINDOW || !pMonitor)
         return;
@@ -276,11 +276,11 @@ void CHudFrame::drawPass(PHLMONITOR pMonitor, const float& a) {
         return;
 
     const auto PWORKSPACE      = PWINDOW->m_workspace;
-    const auto WORKSPACEOFFSET = PWORKSPACE && !PWINDOW->m_pinned ? PWORKSPACE->m_renderOffset->value() : Vector2D();
+    const auto WORKSPACEOFFSET = PWORKSPACE && !(PWINDOW->m_state & Desktop::View::WINDOW_STATE_PINNED) ? PWORKSPACE->m_renderOffset->value() : Vector2D();
 
     CBox       fullBox = m_bAssignedGeometry;
     fullBox.translate(g_pDecorationPositioner->getEdgeDefinedPoint(DECORATION_EDGE_BOTTOM | DECORATION_EDGE_LEFT | DECORATION_EDGE_RIGHT | DECORATION_EDGE_TOP, PWINDOW));
-    fullBox.translate(PWINDOW->m_floatingOffset - pMonitor->m_position + WORKSPACEOFFSET);
+    fullBox.translate(PWINDOW->presentation().floatingOffset() - pMonitor->m_position + WORKSPACEOFFSET);
 
     if (fullBox.width < 1 || fullBox.height < 1)
         return;
@@ -376,8 +376,8 @@ void CHudFrame::drawPass(PHLMONITOR pMonitor, const float& a) {
     if (!m_tex)
         return;
 
-    g_pHyprOpenGL->scissor(nullptr);
-    g_pHyprOpenGL->renderTexture(m_tex, fullBox, {.a = a});
+    g_pHyprOpenGL->scissor(ctx, nullptr);
+    g_pHyprOpenGL->renderTexture(ctx, m_tex, fullBox, {.a = a});
 
     m_seExtents        = EXTENTS;
     m_bLastRelativeBox = CBox{0, 0, m_lastWindowSize.x, m_lastWindowSize.y}.addExtents(m_seExtents);
