@@ -44,10 +44,14 @@ Item {
 
   property bool matrixTheme: false
 
+  // watchChanges only reports that the file changed; re-reading it is our
+  // job, or the gate latches on whatever theme the shell started under.
   FileView {
+    id: themeNameFile
     path: Quickshell.env("HOME") + "/.local/state/omarchy/current/theme.name"
     watchChanges: true
     printErrors: false
+    onFileChanged: themeNameFile.reload()
     onLoaded: root.matrixTheme = text().trim() === "white-rabbit"
     onLoadFailed: root.matrixTheme = false
   }
