@@ -4,6 +4,10 @@
 #include <cmath>
 #include <vector>
 
+#include <pango/pangocairo.h>
+#include <pango/pangofc-fontmap.h>
+#include <fontconfig/fontconfig.h>
+
 namespace {
     constexpr double INV_SQRT2 = 0.70710678118654752;
 
@@ -122,6 +126,34 @@ namespace {
         const double hx = dx * len / 2.0, hy = dy * len / 2.0;
         segment(cr, cx - hx, cy - hy, cx + hx, cy + hy, width);
     }
+}
+
+namespace {
+    PangoFontMap* g_fontMap = nullptr;
+}
+
+void refreshHudFonts() {
+    FcConfig* cfg = FcInitLoadConfigAndFonts();
+    if (!cfg)
+        return;
+    PangoFontMap* fm = pango_cairo_font_map_new_for_font_type(CAIRO_FONT_TYPE_FT);
+    if (!fm || !PANGO_IS_FC_FONT_MAP(fm)) {
+        if (fm)
+            g_object_unref(fm);
+        FcConfigDestroy(cfg);
+        return;
+    }
+    pango_fc_font_map_set_config(PANGO_FC_FONT_MAP(fm), cfg); // takes its own reference
+    FcConfigDestroy(cfg);
+    if (g_fontMap)
+        g_object_unref(g_fontMap);
+    g_fontMap = fm;
+}
+
+void releaseHudFonts() {
+    if (g_fontMap)
+        g_object_unref(g_fontMap);
+    g_fontMap = nullptr;
 }
 
 cairo_surface_t* renderHudFrame(const SFrameParams& p) {
@@ -284,6 +316,99 @@ cairo_surface_t* renderHudFrame(const SFrameParams& p) {
             slant(x0, length);
             for (int i = 0; i < count; ++i)
                 slant(x0 + length + p.gaugeGap + i * (p.gaugeStripeWidth + p.gaugeGap), p.gaugeStripeWidth);
+        }
+    }
+
+    // ---- name plate: a bar inside the right line, down to the notch --------
+    if (p.title && p.titleHeight > 0 && p.notchRDepth > 0 && !p.titleText.empty()) {
+        const double h  = p.titleHeight;
+        const double s  = innerInset + p.inner / 2.0; // inner line's inside edge
+        const double xR = W - s - p.gaugeInset;
+        const double xL = xR - h;
+
+        // Below the top line, and clear of a top-right cut if there is one.
+        const double lim = std::min(W, H) / 2.0;
+        const double tr  = std::clamp(p.chamTR, 0.0, lim);
+        const double br  = std::clamp(p.chamBR, 0.0, lim);
+        const double top = s + p.gaugeInset + tr;
+
+        // The notch's first slope runs from (W, y0) inward at 45 degrees, so
+        // its inside edge is the line x + y = W + y0 - s * sqrt 2. The bar
+        // ends gaugeGap short of it, cut along the same slope.
+        const double y0 = std::max(H * p.notchRStart, tr);
+        const double y1 = std::min(H * (p.notchRStart + p.notchRLength), H - br);
+        const double c  = W + y0 - s * std::sqrt(2.0) - p.gaugeGap;
+        const double yR = c - xR; // bottom of the bar's right side
+        const double yL = c - xL; // ...and of its left side, one h lower
+
+        if ((y1 - y0) / 2.0 >= 1.0 && yR - top >= 2 * h) {
+            cairo_new_path(cr);
+            cairo_move_to(cr, xL, top);
+            cairo_line_to(cr, xR, top);
+            cairo_line_to(cr, xR, yR);
+            cairo_line_to(cr, xL, yL);
+            cairo_close_path(cr);
+            cairo_fill(cr);
+
+            // The text runs down the bar with the tops of its letters toward
+            // the right line, ending in an ellipsis if it does not fit. The
+            // capitals are sized so their ink spans the whole bar, and the
+            // glyphs can be stroked as well as filled (title_stroke) for a
+            // weight heavier than the font's own (title_weight).
+            PangoLayout* layout = nullptr;
+            if (g_fontMap) {
+                PangoContext* ctx = pango_font_map_create_context(g_fontMap);
+                pango_cairo_update_context(cr, ctx);
+                layout = pango_layout_new(ctx);
+                g_object_unref(ctx);
+            } else {
+                layout = pango_cairo_create_layout(cr);
+            }
+            PangoFontDescription* font   = pango_font_description_from_string(p.titleFont.c_str());
+            pango_font_description_set_weight(font, static_cast<PangoWeight>(p.titleWeight));
+            pango_layout_set_text(layout, p.titleText.c_str(), -1);
+
+            // Tracking: the font is set tight and a bold outline closes it
+            // further, so open each gap by title_spacing of the bar (the
+            // default 17% is about 2px at 12).
+            PangoAttrList* attrs = pango_attr_list_new();
+            pango_attr_list_insert(attrs, pango_attr_letter_spacing_new(static_cast<int>(h * p.titleSpacing * PANGO_SCALE)));
+            pango_layout_set_attributes(layout, attrs);
+            pango_attr_list_unref(attrs);
+
+            PangoRectangle ink, logical;
+            pango_font_description_set_absolute_size(font, h * PANGO_SCALE);
+            pango_layout_set_font_description(layout, font);
+            pango_layout_get_pixel_extents(layout, &ink, &logical);
+            if (ink.height > 0) {
+                pango_font_description_set_absolute_size(font, h * h / ink.height * PANGO_SCALE);
+                pango_layout_set_font_description(layout, font);
+            }
+            pango_font_description_free(font);
+
+            const double pad = h * 0.5;
+            pango_layout_set_width(layout, static_cast<int>((yR - top - 2 * pad) * PANGO_SCALE));
+            pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+            pango_layout_get_pixel_extents(layout, &ink, &logical);
+
+            cairo_save(cr);
+            cairo_translate(cr, xR, top + pad);
+            cairo_rotate(cr, M_PI / 2.0);
+            // Centre the letters' ink across the bar.
+            cairo_move_to(cr, 0, (h - ink.height) / 2.0 - ink.y);
+            cairo_set_source_rgba(cr, p.tr_, p.tg, p.tb, p.ta);
+            pango_cairo_layout_path(cr, layout);
+            cairo_set_line_width(cr, h * p.titleStroke);
+            cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+            if (p.titleStroke > 0) {
+                cairo_fill_preserve(cr);
+                cairo_stroke(cr);
+            } else {
+                cairo_fill(cr);
+            }
+            cairo_restore(cr);
+
+            g_object_unref(layout);
         }
     }
 

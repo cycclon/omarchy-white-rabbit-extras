@@ -42,7 +42,8 @@ The script locates Hyprland headers itself, in this order:
 It also checks the plugin's load result afterwards and reports the remedy
 instead of leaving you with a silent "reloaded" and an unloaded plugin.
 
-Requires cairo and a C++23 compiler.
+Requires cairo, Pango (`pangocairo`, `pangoft2`), fontconfig and a C++23
+compiler.
 
 ## Install / load
 
@@ -102,6 +103,15 @@ hl.config({
       gauge = false, gauge_fill = false, gauge_start = 60,
       gauge_height = 12, gauge_length = 72, gauge_inset = 2,
       gauge_stripes = 3, gauge_stripe_width = 10, gauge_gap = 4,
+
+      -- Name plate: the program's name, as the app launcher shows it, on a
+      -- solid bar down the inside of the right line, from the top to the
+      -- notch. It needs title_height plus twice gauge_inset of room on that
+      -- side. title_stroke and title_spacing are percentages of the bar.
+      -- col.title_active / col.title_inactive (in col above) colour the
+      -- letters; fully transparent, the default, means col.mask, opaque.
+      title = false, title_height = 12, title_font = "Terminess Nerd Font",
+      title_weight = 700, title_stroke = 4, title_spacing = 17,
     },
   },
 })
@@ -125,6 +135,9 @@ hl.config({
   hyprcursor/hyprlang, so any of them moving can stop the plugin from
   loading even when Hyprland itself is unchanged. Run `./rebuild.sh` after
   every update that touches any of those packages.
+- **Fonts are read when the plugin loads and on every `hyprctl reload`.**
+  Hyprland itself reads fontconfig only at startup, so the name plate keeps its
+  own font list; after installing a font for `title_font`, run `hyprctl reload`.
 
 ## Fallback
 

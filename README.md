@@ -121,10 +121,11 @@ this combination has actually been run.
 - **`yaru-icon-theme`** — named by `icons.theme`. Purely cosmetic;
   skip it and GTK apps keep whatever icon theme you already had.
 - **To build `hud-borders`** (optional, see [Limitations](#limitations--drawbacks)):
-  a C++23 compiler, `cairo`, `pixman-1`, `libdrm`, `pangocairo`, `libinput`,
-  `libudev`, `wayland-server`, `xkbcommon` development headers, and
-  Hyprland's own headers (`hyprland.pc` — Arch's `hyprland` package ships
-  them; elsewhere, `hyprpm update` if your Hyprland still has it).
+  a C++23 compiler, `cairo`, `pixman-1`, `libdrm`, `pangocairo`, `pangoft2`,
+  `fontconfig`, `libinput`, `libudev`, `wayland-server`, `xkbcommon`
+  development headers, and Hyprland's own headers (`hyprland.pc` — Arch's
+  `hyprland` package ships them; elsewhere, `hyprpm update` if your Hyprland
+  still has it).
 - **`gum`** — used for install-script prompts if present; the script falls
   back to plain `read -p` without it.
 

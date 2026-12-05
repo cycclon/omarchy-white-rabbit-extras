@@ -3,9 +3,16 @@
 #include <hyprland/src/config/values/types/BoolValue.hpp>
 #include <hyprland/src/config/values/types/ColorValue.hpp>
 #include <hyprland/src/config/values/types/IntValue.hpp>
+#include <hyprland/src/config/values/types/StringValue.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
+#include <hyprutils/signal/Listener.hpp>
 
 inline HANDLE PHANDLE = nullptr;
+inline Hyprutils::Signal::CHyprSignalListener g_pWindowOpenListener;
+inline Hyprutils::Signal::CHyprSignalListener g_pConfigReloadListener;
+// Bumped whenever the plugin's private font list is rebuilt, so cached
+// frames (keyed on SFrameParams) redraw with fonts installed meanwhile.
+inline int g_hudFontGeneration = 0;
 
 struct SHudVars {
     // Ring geometry.
@@ -59,6 +66,16 @@ struct SHudVars {
     SP<Config::Values::CIntValue>   gaugeStripes;
     SP<Config::Values::CIntValue>   gaugeStripeWidth;
     SP<Config::Values::CIntValue>   gaugeGap;
+
+    // Name plate down the right edge, above the notch.
+    SP<Config::Values::CBoolValue>   title;
+    SP<Config::Values::CIntValue>    titleHeight;
+    SP<Config::Values::CStringValue> titleFont;
+    SP<Config::Values::CIntValue>    titleWeight;
+    SP<Config::Values::CIntValue>    titleStroke;
+    SP<Config::Values::CIntValue>    titleSpacing;
+    SP<Config::Values::CColorValue>  colTitleActive;   // 0 = use col.mask
+    SP<Config::Values::CColorValue>  colTitleInactive; // 0 = use col.mask
 };
 
 inline SHudVars hudVars = {};

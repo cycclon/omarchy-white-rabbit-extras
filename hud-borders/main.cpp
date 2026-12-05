@@ -93,9 +93,25 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     reg(hudVars.gaugeStripeWidth, "plugin:hud-borders:gauge_stripe_width", "Width of each slash", 10, SIntValueOptions{.min = 0, .max = 256});
     reg(hudVars.gaugeGap, "plugin:hud-borders:gauge_gap", "Space between the bar and each slash", 4, SIntValueOptions{.min = 0, .max = 64});
 
+    reg(hudVars.title, "plugin:hud-borders:title", "Draw the program's name on a bar down the right edge, above the notch", false);
+    reg(hudVars.titleHeight, "plugin:hud-borders:title_height", "Thickness of the name bar", 12, SIntValueOptions{.min = 0, .max = 128});
+    reg(hudVars.titleFont, "plugin:hud-borders:title_font", "Font family for the name", "Terminess Nerd Font");
+    reg(hudVars.titleWeight, "plugin:hud-borders:title_weight", "Font weight for the name (400 regular, 600 semibold, 700 bold)", 700, SIntValueOptions{.min = 100, .max = 1000});
+    reg(hudVars.titleStroke, "plugin:hud-borders:title_stroke", "Outline stroked around the letters for extra weight, percent of the bar", 4, SIntValueOptions{.min = 0, .max = 30});
+    reg(hudVars.titleSpacing, "plugin:hud-borders:title_spacing", "Extra space between letters, percent of the bar", 17, SIntValueOptions{.min = 0, .max = 100});
+    reg(hudVars.colTitleActive, "plugin:hud-borders:col.title_active", "Name colour, focused (fully transparent = col.mask)", 0x00000000);
+    reg(hudVars.colTitleInactive, "plugin:hud-borders:col.title_inactive", "Name colour, unfocused (fully transparent = col.mask)", 0x00000000);
+
     HyprlandAPI::reloadConfig();
 
-    static auto P = Event::bus()->m_events.window.open.listen([&](PHLWINDOW w) { onNewWindow(w); });
+    g_pWindowOpenListener = Event::bus()->m_events.window.open.listen([](PHLWINDOW w) { onNewWindow(w); });
+
+    // Re-read the installed fonts on every reload (see refreshHudFonts()).
+    refreshHudFonts();
+    g_pConfigReloadListener = Event::bus()->m_events.config.reloaded.listen([] {
+        refreshHudFonts();
+        ++g_hudFontGeneration;
+    });
 
     for (auto& w : Desktop::windowState()->windows()) {
         if (w->isHidden() || !w->m_isMapped)
@@ -110,5 +126,8 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
+    g_pWindowOpenListener.reset();
+    g_pConfigReloadListener.reset();
     g_pHyprRenderer->m_renderPass.removeAllOfType("CHudPassElement");
+    releaseHudFonts();
 }

@@ -69,7 +69,7 @@ hl.config({
       -- includes both slopes; depth is how far in it steps.
       notch_right_start  = 20,
       notch_right_length = 30,
-      notch_right_depth  = 12,
+      notch_right_depth  = 16,
 
       -- A smaller, shallower one lower on the left edge, from 70% to 85%.
       notch_left_start  = 70,
@@ -104,6 +104,15 @@ hl.config({
       gauge_stripes      = 3,
       gauge_stripe_width = 10,
       gauge_gap          = 4,
+
+      -- Name plate: the program's name (app id without its reverse-domain
+      -- prefix) on a solid bar down the inside of the right line, from the
+      -- top to the notch, its bottom end cut along the notch's slope. It
+      -- needs title_height plus twice gauge_inset of room on that side,
+      -- which is why notch_right_depth is 16.
+      title        = true,
+      title_height = 12,
+      title_font   = "Terminess Nerd Font",
     },
   },
 
@@ -172,6 +181,7 @@ hl.config({
 local glass_layers = table.concat({
   "omarchy-bar",
   "omarchy-menu",
+  "omarchy-dock-apps",
   "omarchy-notifications",
   "omarchy-osd",
   "omarchy-polkit",
@@ -201,6 +211,11 @@ hl.layer_rule({ match = { namespace = "^omarchy-bar$" }, blur_popups = true })
 -- The phosphor glow needs no rule at all: it is a screen shader and receives
 -- the finished frame, rain included.
 hl.layer_rule({ match = { namespace = "^(omarchy-rain)$" }, order = -1 })
+
+-- The CRT tube shares Overlay with surfaces the shell opens later -- the dock's
+-- app grid, notifications -- and a surface mapped after it draws over it,
+-- dodging the scanlines. Keep the tube on top of its own layer.
+hl.layer_rule({ match = { namespace = "^(omarchy-crt)$" }, order = -10 })
 
 -- A window alone on a workspace is shown as a centred 16:9 panel with 50px
 -- above and below, rather than filling the screen, so the frame's outline

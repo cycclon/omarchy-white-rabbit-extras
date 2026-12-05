@@ -1,7 +1,13 @@
 #include "HudFrame.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <unordered_map>
 
 #include <libdrm/drm_fourcc.h>
 
@@ -61,7 +67,127 @@ static SBoxExtents frameExtents() {
     if (hudVars.gauge->value())
         bot = std::max(bot, val(hudVars.gaugeHeight) + val(hudVars.gaugeInset));
 
-    return {{t + L, t + std::ceil(top)}, {t + R, t + std::ceil(bot)}};
+    // The name plate rides the inside of the right line, inset on both sides.
+    double right = R;
+    if (hudVars.title->value())
+        right = std::max(right, val(hudVars.titleHeight) + 2 * val(hudVars.gaugeInset));
+
+    return {{t + L, t + std::ceil(top)}, {t + right, t + std::ceil(bot)}};
+}
+
+// The program's name for the plate, as the app launcher shows it: the Name of
+// the desktop entry whose StartupWMClass is the window's class (web apps such
+// as chrome-web.whatsapp.com__-Default only match this way), else of the
+// entry named after the class (org.telegram.desktop.desktop). Without either,
+// the class minus its reverse-domain prefix, then the title.
+namespace {
+    struct SDesktopIndex {
+        std::unordered_map<std::string, std::string> byWmClass, byFileId; // lowercase keys
+        std::chrono::steady_clock::time_point       scanned{};
+        bool                                        valid = false;
+    };
+
+    std::string lower(std::string s) {
+        std::ranges::transform(s, s.begin(), [](unsigned char c) { return std::tolower(c); });
+        return s;
+    }
+
+    // ~/.local/share first so user entries win, then the XDG data dirs.
+    std::vector<std::filesystem::path> applicationDirs() {
+        std::vector<std::filesystem::path> dirs;
+        if (const char* home = std::getenv("XDG_DATA_HOME"); home && *home)
+            dirs.emplace_back(std::filesystem::path(home) / "applications");
+        else if (const char* h = std::getenv("HOME"); h && *h)
+            dirs.emplace_back(std::filesystem::path(h) / ".local/share/applications");
+
+        const char*        env = std::getenv("XDG_DATA_DIRS");
+        std::stringstream  ss(env && *env ? env : "/usr/local/share:/usr/share");
+        std::string        dir;
+        while (std::getline(ss, dir, ':'))
+            if (!dir.empty())
+                dirs.emplace_back(std::filesystem::path(dir) / "applications");
+        return dirs;
+    }
+
+    void scan(SDesktopIndex& idx) {
+        idx.byWmClass.clear();
+        idx.byFileId.clear();
+        for (const auto& dir : applicationDirs()) {
+            std::error_code ec;
+            for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+                if (e.path().extension() != ".desktop")
+                    continue;
+                std::ifstream in(e.path());
+                std::string   line, name, wmClass;
+                bool          main = false;
+                while (std::getline(in, line)) {
+                    if (line.starts_with('[')) {
+                        // Actions follow the main entry and have Names of their own.
+                        if (main)
+                            break;
+                        main = line == "[Desktop Entry]";
+                    } else if (main && name.empty() && line.starts_with("Name="))
+                        name = line.substr(5);
+                    else if (main && line.starts_with("StartupWMClass="))
+                        wmClass = line.substr(15);
+                }
+                if (name.empty())
+                    continue;
+                // emplace keeps the first one seen, i.e. the user's.
+                if (!wmClass.empty())
+                    idx.byWmClass.emplace(lower(wmClass), name);
+                idx.byFileId.emplace(lower(e.path().stem().string()), name);
+            }
+        }
+        idx.scanned = std::chrono::steady_clock::now();
+        idx.valid   = true;
+    }
+
+    std::string launcherName(SDesktopIndex& idx, const std::string& cls) {
+        const auto key  = lower(cls);
+        auto       find = [&]() -> std::string {
+            if (auto it = idx.byWmClass.find(key); it != idx.byWmClass.end())
+                return it->second;
+            if (auto it = idx.byFileId.find(key); it != idx.byFileId.end())
+                return it->second;
+            return {};
+        };
+        if (!idx.valid)
+            scan(idx);
+        auto name = find();
+        // A miss may be an app installed since the last scan.
+        if (name.empty() && std::chrono::steady_clock::now() - idx.scanned > std::chrono::seconds(30)) {
+            scan(idx);
+            name = find();
+        }
+        return name;
+    }
+}
+
+static std::string programName(const PHLWINDOW& w) {
+    static SDesktopIndex                                index;
+    static std::unordered_map<std::string, std::string> cache;
+
+    const std::string cls = !w->m_class.empty() ? w->m_class : w->m_initialClass;
+
+    std::string name;
+    if (auto it = cache.find(cls); it != cache.end())
+        name = it->second;
+    else if (!cls.empty()) {
+        name = launcherName(index, cls);
+        if (!name.empty())
+            cache.emplace(cls, name);
+    }
+
+    if (name.empty()) {
+        name = cls;
+        if (const auto dot = name.find_last_of('.'); dot != std::string::npos && dot + 1 < name.size())
+            name = name.substr(dot + 1);
+    }
+    if (name.empty())
+        name = w->m_title;
+    std::ranges::transform(name, name.begin(), [](unsigned char c) { return std::toupper(c); });
+    return name;
 }
 
 static bool sameExtents(const SBoxExtents& a, const SBoxExtents& b) {
@@ -167,6 +293,11 @@ void CHudFrame::drawPass(PHLMONITOR pMonitor, const float& a) {
     const CHyprColor INNERCOL{static_cast<uint64_t>(FOCUSED ? hudVars.colActive->value() : hudVars.colInactive->value())};
     const CHyprColor OUTERCOL{static_cast<uint64_t>(FOCUSED ? hudVars.colOuterActive->value() : hudVars.colOuterInactive->value())};
     const CHyprColor MASKCOL{static_cast<uint64_t>(hudVars.colMask->value())};
+    const uint64_t   TITLEVAL = static_cast<uint64_t>(FOCUSED ? hudVars.colTitleActive->value() : hudVars.colTitleInactive->value());
+    // A fully transparent title colour (the default) means "use col.mask, opaque".
+    CHyprColor       TITLECOL{TITLEVAL};
+    if (TITLECOL.a <= 0.0)
+        TITLECOL = CHyprColor{static_cast<float>(MASKCOL.r), static_cast<float>(MASKCOL.g), static_cast<float>(MASKCOL.b), 1.0f};
 
     SFrameParams p;
     p.w          = static_cast<int>(fullBox.width);
@@ -202,6 +333,16 @@ void CHudFrame::drawPass(PHLMONITOR pMonitor, const float& a) {
     p.gaugeStripeWidth = std::max<Config::INTEGER>(0, hudVars.gaugeStripeWidth->value()) * SCALE;
     p.gaugeGap         = std::max<Config::INTEGER>(0, hudVars.gaugeGap->value()) * SCALE;
     p.mask       = hudVars.mask->value();
+    p.title       = hudVars.title->value();
+    p.titleHeight = std::max<Config::INTEGER>(0, hudVars.titleHeight->value()) * SCALE;
+    if (p.title) {
+        p.titleText = programName(PWINDOW);
+        p.titleFont    = hudVars.titleFont->value();
+        p.fontGeneration = g_hudFontGeneration;
+        p.titleWeight  = static_cast<int>(hudVars.titleWeight->value());
+        p.titleStroke  = std::max<Config::INTEGER>(0, hudVars.titleStroke->value()) / 100.0;
+        p.titleSpacing = std::max<Config::INTEGER>(0, hudVars.titleSpacing->value()) / 100.0;
+    }
 
     const auto EXTENTS = frameExtents();
     p.fitContent       = hudVars.fitContent->value();
@@ -221,6 +362,10 @@ void CHudFrame::drawPass(PHLMONITOR pMonitor, const float& a) {
     p.og         = OUTERCOL.g;
     p.ob         = OUTERCOL.b;
     p.oa         = OUTERCOL.a;
+    p.tr_        = TITLECOL.r;
+    p.tg         = TITLECOL.g;
+    p.tb         = TITLECOL.b;
+    p.ta         = TITLECOL.a;
 
     if (p.w < 2 || p.h < 2)
         return;

@@ -2,6 +2,7 @@
 
 #include <cairo/cairo.h>
 #include <cstdint>
+#include <string>
 
 // Everything the frame artwork needs, in scaled (device) pixels. Kept as a
 // plain struct so the decoration can compare two of them to decide whether the
@@ -39,6 +40,17 @@ struct SFrameParams {
     int    gaugeStripes = 3;
     double gaugeStripeWidth = 10, gaugeGap = 4;
 
+    // Name plate: a bar of titleHeight inside the right line, from the top
+    // down to the right notch, its bottom end cut parallel to the notch's
+    // slope. Keeps gaugeInset off the lines and gaugeGap off the slope, like
+    // the gauge. The text reads top to bottom, in col.title_* (or the mask colour).
+    bool        title = false;
+    double      titleHeight = 12;
+    std::string titleText, titleFont;
+    int         titleWeight = 700;
+    int         fontGeneration = 0; // see refreshHudFonts()
+    double      titleStroke = 0.04, titleSpacing = 0.17; // shares of titleHeight
+
     // Fills the cut corners so window content does not show through a chamfer
     // deeper than decoration:rounding. Hyprland rounds content uniformly and a
     // decoration cannot clip it, so the corner is painted over instead.
@@ -55,6 +67,7 @@ struct SFrameParams {
     // Straight (non-premultiplied) RGBA, 0..1.
     double ir = 0, ig = 0, ib = 0, ia = 1; // inner line
     double or_ = 0, og = 0, ob = 0, oa = 1; // outer line
+    double tr_ = 0, tg = 0, tb = 0, ta = 1; // name plate text
 
     bool operator==(const SFrameParams&) const = default;
 };
@@ -62,3 +75,10 @@ struct SFrameParams {
 // Renders the HUD frame into a new ARGB32 surface. Caller owns the result and
 // must cairo_surface_destroy() it.
 cairo_surface_t* renderHudFrame(const SFrameParams& p);
+
+// The name plate draws with a private Pango font map on a fresh fontconfig
+// config, rebuilt on every config reload. Hyprland's own font list is read
+// once at startup, so a font installed later would otherwise stay invisible
+// until the next login. Hyprland's own text rendering is left alone.
+void refreshHudFonts();
+void releaseHudFonts();

@@ -7,7 +7,7 @@ endif
 CXXFLAGS ?= -O2
 CXXFLAGS += -shared -fPIC -std=c++2b
 
-PKGS = pixman-1 libdrm hyprland pangocairo cairo libinput libudev wayland-server xkbcommon
+PKGS = pixman-1 libdrm hyprland pangocairo pangoft2 fontconfig cairo libinput libudev wayland-server xkbcommon
 
 all:
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(EXTRA_FLAGS) main.cpp HudFrame.cpp HudPassElement.cpp FrameArt.cpp -o hud-borders.so `pkg-config --cflags --libs $(PKGS)`
