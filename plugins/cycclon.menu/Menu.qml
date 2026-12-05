@@ -88,18 +88,25 @@ Item {
   // Resolution is lazy (ensureAppLibrary) rather than binding-only: the
   // binding can latch null if shell.appLibrary is still null when the shell
   // property first lands, and a stale null silently empties Apps.
-  readonly property var appLibrary: root.shell && root.shell.appLibrary
+  readonly property var appLibrary: (root.shell && root.shell.appLibrary)
     ? root.shell.appLibrary
-    : (root.shell ? root.localAppLibrary : null)
+    : (root.localAppLibrary || null)
 
   property var localAppLibrary: null
   property Component localAppLibraryComponent: null
 
   function ensureAppLibrary() {
-    if (!root.shell) return null
-    if (root.shell.appLibrary) return root.shell.appLibrary
+    // The local fallback must not depend on the shell api object: some
+    // sessions drop it (null) after the menu instance already exists, and
+    // gating on it here made every launch path resolve to null.
+    if (!root.shell)
+      console.error("cycclon.menu: shell api object is null — using local AppLibrary fallback")
+    if (root.shell && root.shell.appLibrary) return root.shell.appLibrary
     if (root.localAppLibrary) return root.localAppLibrary
-    if (!root.localAppLibraryComponent)
+    // Recreate an errored component on retry: an Omarchy update can replace
+    // the packaged AppLibrary.qml mid-run, and a component that failed while
+    // files were in flux stays in the Error state forever otherwise.
+    if (!root.localAppLibraryComponent || root.localAppLibraryComponent.status === Component.Error)
       root.localAppLibraryComponent = Qt.createComponent(Quickshell.env("OMARCHY_PATH") + "/shell/services/AppLibrary.qml")
     var comp = root.localAppLibraryComponent
     if (comp && comp.status === Component.Ready) {
@@ -112,7 +119,10 @@ Item {
     return root.localAppLibrary
   }
 
-  onShellChanged: root.ensureAppLibrary()
+  onShellChanged: {
+    console.error("cycclon.menu: shell api object " + (root.shell ? "landed" : "lost (null)") + " — re-resolving appLibrary")
+    root.ensureAppLibrary()
+  }
   Component.onCompleted: root.ensureAppLibrary()
   property bool deleteConfirmOpen: false
   property var deleteTarget: null
@@ -124,7 +134,7 @@ Item {
   // animation is off for omarchy-menu, so nothing competes with this.
   property bool shown: false
   onOpenedChanged: {
-    if (!opened) { deleteConfirmOpen = false; deleteTarget = null }
+    if (!opened) { deleteConfirmOpen = false; deleteTarget = null; root.healAbort() }
     if (opened) {
       powerOff.stop()
       shown = true
@@ -393,9 +403,133 @@ Item {
   // The apps provider is QML-native: rows come from the shared AppLibrary
   // (DesktopEntries) instead of a bash enumeration, so they carry image
   // icons, launch feedback, and uninstall support like the launcher.
+
+  // ---- Self-heal for an empty Apps list ---------------------------------
+  // Quickshell's DesktopEntries scan can die at birth when the shell starts
+  // early in the session: sortedEntries() then returns zero rows for the
+  // whole boot and the Apps submenu stays empty no matter how often it opens
+  // (a full shell restart is the only cure). While the user is looking at an
+  // empty Apps panel, nudge the engine's directory watcher by briefly
+  // creating and removing a marker file in the user applications dir, then
+  // re-merge; after two failed nudges, surface a hint and back off so
+  // repeated opens cannot hammer the watcher.
+  property bool healPending: false
+  property int healKicks: 0
+
+  // Long back-off after a heal cycle ends, whatever its outcome.
+  Timer {
+    id: healCooldown
+    interval: 600000
+  }
+  readonly property bool healCooling: healCooldown.running
+
+  // Re-merge a beat after each nudge; the second kick gets longer, since a
+  // busy session needs more time to deliver the watcher events.
+  Timer {
+    id: healRetry
+    interval: 1500
+    onTriggered: {
+      // A close mid-cycle killed it; the next empty Apps open starts fresh.
+      if (!root.healPending) return
+      var count = root.mergeAppRows()
+      if (count > 0) {
+        // Either the scan caught up on its own or a nudge worked.
+        console.log("cycclon.menu: apps list recovered after", root.healKicks, "heal kick(s)")
+        root.healPending = false
+        return
+      }
+      root.healStep()
+    }
+  }
+
+  // Briefly create and delete a file in the user applications dir: the create
+  // and remove events re-wake a DesktopEntries watcher whose first scan died
+  // before it could populate anything, without touching any real entries.
+  Process {
+    id: healKick
+    command: ["bash", "-c", 'd="$HOME/.local/share/applications"; [ -d "$d" ] || exit 0; m="$d/.omarchy-menu-heal-$$"; touch "$m" 2>/dev/null && rm -f "$m"']
+  }
+
+  // How many candidate .desktop files exist on disk: the gate that keeps the
+  // heal from nudging a machine that genuinely has nothing to list. Scoped
+  // to the same dirs the shell's hidden-entry scan reads.
+  Process {
+    id: appsDiskProbe
+    command: ["bash", "-c", [
+      'dirs=("$HOME/.local/share/applications" "$HOME/.local/share/flatpak/exports/share/applications")',
+      'IFS=":" read -ra xdg <<< "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"',
+      'for x in "${xdg[@]}"; do dirs+=("$x/applications"); done',
+      'c=0',
+      'for d in "${dirs[@]}"; do [[ -d $d ]] || continue; c=$((c+$(find "$d" -maxdepth 1 -name "*.desktop" 2>/dev/null | wc -l))); done',
+      'printf "%s" "$c"'
+    ].join('; ')]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.healWithDiskCount(String(this.text || "").trim())
+    }
+  }
+
+  function healWithDiskCount(count) {
+    if (!root.healPending) return
+    var n = parseInt(count)
+    if (!(n > 5)) {
+      // Few or no .desktop files at all: an empty list is the correct answer.
+      // Back off all the same so a fast reopen does not re-probe instantly.
+      console.log("cycclon.menu: apps empty with", n, "desktop files on disk; nothing to heal")
+      root.healPending = false
+      healCooldown.restart()
+      return
+    }
+    root.healStep()
+  }
+
+  function healStep() {
+    if (!root.healPending) return
+    if (root.healKicks >= 2) {
+      root.healPending = false
+      healCooldown.restart()
+      console.log("cycclon.menu: apps still empty after", root.healKicks, "heal kick(s); backing off")
+      Util.execDetached("notify-send -a 'Omarchy menu' 'Apps list failed to load' 'The application list could not be scanned. Run: omarchy restart shell'")
+      return
+    }
+    root.healKicks += 1
+    healKick.running = true
+    healRetry.interval = root.healKicks === 1 ? 1500 : 4000
+    healRetry.restart()
+  }
+
+  // Kill any in-flight heal cycle without a trace: a menu close must not let
+  // kicks or a late notification fire into a closed panel.
+  function healAbort() {
+    root.healPending = false
+    healRetry.stop()
+  }
+
+  // Called at the end of every apps merge.
+  function checkAppsEmptyState(count) {
+    if (count > 0) {
+      if (root.healPending) {
+        root.healPending = false
+        healRetry.stop()
+      }
+      return
+    }
+    // Only heal the panel the user is actually looking at; search-time merges
+    // and background reshuffles must not spin the cycle. Never while a cycle
+    // is already running or the last one is cooling down.
+    if (root.activeMenu !== "apps" || !root.opened) return
+    if (root.healPending || root.healCooling) return
+    root.healPending = true
+    root.healKicks = 0
+    appsDiskProbe.running = true
+  }
+
   function mergeAppRows() {
     var lib = root.appLibrary || root.ensureAppLibrary()
-    if (!lib) return
+    if (!lib) {
+      root.checkAppsEmptyState(0)
+      return 0
+    }
 
     var rows = lib.sortedEntries("")
     var appRows = []
@@ -431,7 +565,9 @@ Item {
     var merged = MenuModel.mergeAppRows(root.items, root.itemOrder, appRows)
     root.items = merged.items
     root.itemOrder = merged.itemOrder
+    root.checkAppsEmptyState(rows.length)
     if (root.opened) root.rebuildDisplay()
+    return rows.length
   }
 
   function startProviderForMenu(id) {
@@ -516,6 +652,14 @@ Item {
   // invalidate, or every keystroke would restart the same enumeration.
   function invalidateVolatileProvider(id) {
     var entry = root.item(id)
+    // The native apps provider is a cheap QML-local re-merge, so treat it as
+    // volatile too: a zero-row merge that ran before the desktop-entry scan
+    // finished would otherwise latch forever and leave Apps empty until the
+    // shell is restarted.
+    if (entry && entry.provider === "apps") {
+      root.providersLoaded[id] = false
+      return
+    }
     var spec = entry && entry.provider ? root.providers[entry.provider] : null
     if (spec && spec.volatile) root.providersLoaded[id] = false
   }
@@ -873,7 +1017,12 @@ Item {
       applySerial = requestSerial
       opened = false
       filterText = ""
-      if (root.appLibrary) root.appLibrary.launch(appId, label)
+      // Same self-healing resolution as mergeAppRows: the readonly
+      // appLibrary binding can latch null (#11190), and a plain
+      // `if (root.appLibrary)` then silently drops the launch.
+      var lib = root.appLibrary || root.ensureAppLibrary()
+      if (lib) lib.launch(appId, label)
+      else console.error("cycclon.menu: no app library, launch skipped for " + appId)
     } else {
       root.applySelected(row.itemId, row.action)
     }
@@ -902,7 +1051,8 @@ Item {
     root.deleteTarget = null
     if (!target) return
     root.cancel()
-    if (root.appLibrary) root.appLibrary.remove(target.appId, target.label)
+    var lib = root.appLibrary || root.ensureAppLibrary()
+    if (lib) lib.remove(target.appId, target.label)
   }
 
   function applyDmenuSelection(value) {
